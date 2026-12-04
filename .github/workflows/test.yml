@@ -361,7 +361,8 @@ jobs:
           name = "connect-actions-e2e-uvlock"
           version = "0.1.0"
           requires-python = ">=3.11"
-          dependencies = ["fastapi", "uvicorn"]
+          # See the opentelemetry-api note in fastapi-app/requirements.txt.
+          dependencies = ["fastapi", "uvicorn", "opentelemetry-api<1.46"]
           EOF
           uv lock --project "$APP"
 
