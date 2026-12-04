@@ -22,23 +22,29 @@ else
   DEPLOY_TARGET="."
   echo "Deploying app type: $APP_TYPE"
 
+  # `posit connect deploy quarto` and `notebook` take the entrypoint document as
+  # their positional argument and have no --entrypoint option; `tensorflow`
+  # takes a model directory and has no entrypoint at all. Every other
+  # subcommand deploys the directory and uses --entrypoint.
+  ENTRYPOINT_IS_TARGET=false
+  case "$APP_TYPE" in
+    quarto | notebook) ENTRYPOINT_IS_TARGET=true ;;
+  esac
+
   if [ -n "${CONFIG_ENTRYPOINT:-}" ]; then
-    # `posit connect deploy quarto` takes the entrypoint document as its
-    # FILE_OR_DIRECTORY positional argument and has no --entrypoint option;
-    # every other subcommand uses --entrypoint.
-    if [ "$APP_TYPE" = "quarto" ]; then
+    if [ "$ENTRYPOINT_IS_TARGET" = "true" ]; then
       DEPLOY_TARGET="$CONFIG_ENTRYPOINT"
-    else
+    elif [ "$APP_TYPE" != "tensorflow" ]; then
       ENTRYPOINT_ARGS=(--entrypoint "$CONFIG_ENTRYPOINT")
     fi
   fi
 
-  # A single-file quarto entrypoint only bundles the files rsconnect can infer,
-  # so any supplementary source files declared in the deployment TOML (resolved
-  # into EXTRA_FILES by resolve-config) are passed as EXTRA_FILES positionals.
-  # Other app types deploy the whole directory ("."), which already covers them.
+  # A single-file entrypoint only bundles the files rsconnect can infer, so any
+  # supplementary source files declared in the deployment TOML (resolved into
+  # EXTRA_FILES by resolve-config) are passed as EXTRA_FILES positionals. Other
+  # app types deploy the whole directory ("."), which already covers them.
   # EXTRA_FILES is newline-delimited so filenames may contain spaces.
-  if [ "$APP_TYPE" = "quarto" ] && [ -n "${EXTRA_FILES:-}" ]; then
+  if [ "$ENTRYPOINT_IS_TARGET" = "true" ] && [ -n "${EXTRA_FILES:-}" ]; then
     while IFS= read -r extra_file; do
       [ -n "$extra_file" ] && EXTRA_FILE_ARGS+=("$extra_file")
     done <<< "$EXTRA_FILES"
