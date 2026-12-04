@@ -71,9 +71,6 @@ UNSUPPORTED_APP_MODES: dict[str, str] = {
         "rsconnect::writeManifest() and commit it to your repository, then re-run "
         "the deploy."
     ),
-    "proxied": (
-        "Proxied content (app_mode 'proxied') can't be deployed by this action."
-    ),
 }
 
 

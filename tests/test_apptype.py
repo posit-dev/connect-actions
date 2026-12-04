@@ -19,7 +19,6 @@ CONNECT_APP_MODES = [
     "jupyter-static",
     "jupyter-voila",
     "nodejs",
-    "proxied",
     "python-api",
     "python-bokeh",
     "python-dash",
@@ -106,11 +105,6 @@ def test_quarto_shiny_errors_pointing_to_manifest():
         resolve_app_type(manifest_present=False, app_mode="quarto-shiny")
 
     assert "manifest.json" in str(excinfo.value)
-
-
-def test_proxied_errors():
-    with pytest.raises(AppTypeError, match="proxied"):
-        resolve_app_type(manifest_present=False, app_mode="proxied")
 
 
 @pytest.mark.parametrize("app_mode", ["python-flask", "jupyter", "quarto", "made-up"])
