@@ -8,7 +8,8 @@ A sanity check that the `deploy` action can actually deploy to a real Connect:
 
 1. [`posit-dev/with-connect`](https://github.com/posit-dev/with-connect) starts a
    Connect container in start-only mode and exposes its server URL and API key.
-2. Two content records are created via the Connect API (the `deploy` action
+2. Four content records are created via the Connect API (production, draft,
+   Quarto, and static HTML) (the `deploy` action
    *updates* existing content, so the records must exist first).
 3. A manifest is generated for the [`fastapi-app`](fastapi-app) fixture, then the
    `deploy` action runs several times:
@@ -52,7 +53,19 @@ A sanity check that the `deploy` action can actually deploy to a real Connect:
    bootstrap leg renders the same document, so it carries the file too — but
    there it just rides in the manifest, added via `write-manifest`'s extra-file
    argument, not through the `extra_files` action code.)
-5. The job verifies each deploy set a non-empty `content-url`, that the URL is a
+5. A [`static-site`](static-site) fixture (two HTML pages and a stylesheet in a
+   subdirectory) exercises the `static` app mode against its own record.
+   rsconnect has no `write-manifest html`, so the record is bootstrapped with a
+   direct `posit connect deploy html`, which sets its `app_mode` to `static`.
+   Then the action deploys it twice without a manifest, both times mapping
+   `static` to the `html` subcommand:
+   - with explicit inputs and no entrypoint, so rsconnect infers `index.html`;
+   - from an auto-detected deployment TOML whose `entrypoint` is `about.html`,
+     which `deploy.sh` passes as `--entrypoint`.
+
+   Each leg fetches the served content and checks that the expected page is at
+   the content root (and, on the first leg, that `css/style.css` was bundled).
+6. The job verifies each deploy set a non-empty `content-url`, that the URL is a
    draft URL only for the draft deploy, and that bundles were uploaded.
 
 A freshly created content record has an `app_mode` of `unknown`, so the deploys go
