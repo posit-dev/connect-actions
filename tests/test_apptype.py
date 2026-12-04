@@ -13,9 +13,7 @@ from connect_actions.apptype import (
     resolve_app_type,
 )
 
-# Every app_mode Connect accepts: `AppModeFromString` in Connect's
-# src/connect/worker/apptypes/apptypes.go. When Connect adds a mode, add it here
-# too; the completeness test below then fails until apptype.py handles it.
+# Every app_mode Connect accepts. When Connect adds a mode, add it here too; the completeness test below then fails until apptype.py handles it.
 CONNECT_APP_MODES = [
     "api",
     "jupyter-static",
