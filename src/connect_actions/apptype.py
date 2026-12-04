@@ -15,8 +15,9 @@ an :class:`AppType` (or raises :class:`AppTypeError`). The thin CLI layer in
 :mod:`connect_actions.cli` performs the I/O (the ``manifest.json`` check, the
 ``posit connect api`` query) and writes ``GITHUB_OUTPUT``.
 
-Every ``app_mode`` Connect accepts is handled below, either mapped to a subcommand or rejected with a tailored error.
-The subcommand names come from ``AppModes._cli_aliases`` in rsconnect-python.
+Every ``app_mode`` Connect accepts is handled below, either mapped to a
+subcommand or rejected with a tailored error. The subcommand names come from
+``AppModes._cli_aliases`` in rsconnect-python.
 Beware that the two namespaces overlap: as app modes, ``shiny`` and ``api`` are
 R Shiny and R Plumber, but as subcommands they deploy *Python* Shiny and
 Python APIs. Never pass an ``app_mode`` through to the CLI unmapped.
