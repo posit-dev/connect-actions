@@ -4,7 +4,55 @@ from __future__ import annotations
 
 import pytest
 
-from connect_actions.apptype import AppType, AppTypeError, resolve_app_type
+from connect_actions.apptype import (
+    APP_MODE_TO_TYPE,
+    R_APP_MODES,
+    UNSUPPORTED_APP_MODES,
+    AppType,
+    AppTypeError,
+    resolve_app_type,
+)
+
+# Every app_mode Connect accepts. When Connect adds a mode, add it here too; the completeness test below then fails until apptype.py handles it.
+CONNECT_APP_MODES = [
+    "api",
+    "jupyter-static",
+    "jupyter-voila",
+    "nodejs",
+    "python-api",
+    "python-bokeh",
+    "python-dash",
+    "python-fastapi",
+    "python-gradio",
+    "python-panel",
+    "python-shiny",
+    "python-streamlit",
+    "quarto-shiny",
+    "quarto-static",
+    "rmd-shiny",
+    "rmd-static",
+    "shiny",
+    "static",
+    "tensorflow-saved-model",
+]
+
+
+def test_every_connect_app_mode_is_handled_exactly_once():
+    handled = [*APP_MODE_TO_TYPE, *R_APP_MODES, *UNSUPPORTED_APP_MODES]
+
+    assert sorted(handled) == sorted(CONNECT_APP_MODES)
+
+
+@pytest.mark.parametrize("app_mode", CONNECT_APP_MODES)
+def test_every_connect_app_mode_resolves_or_errors_clearly(app_mode):
+    # No mode falls through to `posit connect deploy <app_mode>`: each either
+    # resolves to a known subcommand or raises a tailored error.
+    try:
+        result = resolve_app_type(manifest_present=False, app_mode=app_mode)
+    except AppTypeError as exc:
+        assert "Unsupported app_mode" not in str(exc)
+    else:
+        assert result.deploy_type == APP_MODE_TO_TYPE[app_mode]
 
 
 def test_manifest_short_circuits_lookup():
@@ -18,44 +66,58 @@ def test_manifest_short_circuits_lookup():
 @pytest.mark.parametrize(
     "app_mode, deploy_type",
     [
-        ("python-shiny", "shiny"),
-        ("python-fastapi", "fastapi"),
-        ("python-flask", "flask"),
-        ("python-dash", "dash"),
-        ("python-streamlit", "streamlit"),
+        ("python-api", "api"),
         ("python-bokeh", "bokeh"),
+        ("python-dash", "dash"),
+        ("python-fastapi", "fastapi"),
+        ("python-gradio", "gradio"),
+        ("python-panel", "panel"),
+        ("python-shiny", "shiny"),
+        ("python-streamlit", "streamlit"),
+        ("jupyter-static", "notebook"),
+        ("jupyter-voila", "voila"),
         ("quarto-static", "quarto"),
+        ("nodejs", "nodejs"),
+        ("static", "html"),
+        ("tensorflow-saved-model", "tensorflow"),
     ],
 )
 def test_known_app_modes_map_to_subcommand(app_mode, deploy_type):
-    assert resolve_app_type(manifest_present=False, app_mode=app_mode).deploy_type == deploy_type
+    result = resolve_app_type(manifest_present=False, app_mode=app_mode)
+
+    assert result == AppType(deploy_type=deploy_type, needs_quarto=deploy_type == "quarto")
 
 
-def test_quarto_static_needs_quarto():
-    assert resolve_app_type(manifest_present=False, app_mode="quarto-static").needs_quarto is True
+def test_only_quarto_static_needs_quarto():
+    needing = [
+        mode
+        for mode in APP_MODE_TO_TYPE
+        if resolve_app_type(manifest_present=False, app_mode=mode).needs_quarto
+    ]
+
+    assert needing == ["quarto-static"]
 
 
-def test_nodejs_falls_through_unchanged():
-    result = resolve_app_type(manifest_present=False, app_mode="nodejs")
+def test_quarto_shiny_errors_pointing_to_manifest():
+    # `posit connect deploy quarto` would silently deploy it as quarto-static.
+    # See https://github.com/posit-dev/rsconnect-python/pull/755#issuecomment-4271245574
+    with pytest.raises(AppTypeError, match="quarto-shiny") as excinfo:
+        resolve_app_type(manifest_present=False, app_mode="quarto-shiny")
 
-    assert result == AppType(deploy_type="nodejs", needs_quarto=False)
-
-
-def test_quarto_shiny_falls_through_unchanged():
-    # Connect doesn't support Python shiny-backed Quarto docs (only R), so there
-    # is no mapping for quarto-shiny; it passes straight through. See
-    # https://github.com/posit-dev/rsconnect-python/pull/755#issuecomment-4271245574
-    result = resolve_app_type(manifest_present=False, app_mode="quarto-shiny")
-
-    assert result == AppType(deploy_type="quarto-shiny", needs_quarto=False)
+    assert "manifest.json" in str(excinfo.value)
 
 
-def test_unknown_app_mode_falls_through_unchanged():
-    # An unrecognized mode passes straight to `posit connect deploy`, which will
-    # reject it if genuinely unsupported.
-    result = resolve_app_type(manifest_present=False, app_mode="python-gradio")
+@pytest.mark.parametrize("app_mode", ["python-flask", "jupyter", "quarto", "made-up"])
+def test_unknown_app_mode_errors_naming_supported_modes(app_mode):
+    # An unmapped mode would only fail later with `No such command`, so it is
+    # rejected up front with the list of modes that do work.
+    with pytest.raises(AppTypeError) as excinfo:
+        resolve_app_type(manifest_present=False, app_mode=app_mode)
 
-    assert result == AppType(deploy_type="python-gradio", needs_quarto=False)
+    message = str(excinfo.value)
+    assert f"Unsupported app_mode '{app_mode}'" in message
+    assert "python-fastapi" in message
+    assert "manifest.json" in message
 
 
 def test_empty_app_mode_without_manifest_errors():
@@ -67,6 +129,8 @@ def test_empty_app_mode_without_manifest_errors():
 def test_r_app_modes_without_manifest_error_with_r_guidance(app_mode):
     # R content can't be built from source here; the error must name R and point
     # to a manifest.json rather than mentioning uv.lock/pyproject.toml/Python.
+    # `shiny` and `api` matter most: subcommands by those names exist but deploy
+    # Python content, so passing them through would deploy R content as Python.
     with pytest.raises(AppTypeError) as excinfo:
         resolve_app_type(manifest_present=False, app_mode=app_mode)
 
@@ -78,9 +142,10 @@ def test_r_app_modes_without_manifest_error_with_r_guidance(app_mode):
     assert "pyproject" not in message.lower()
 
 
-def test_r_app_mode_with_manifest_still_deploys():
-    # A manifest.json is exactly the supported path for R content, so its presence
-    # short-circuits the R check and deploys the manifest directly.
-    result = resolve_app_type(manifest_present=True, app_mode="shiny")
+@pytest.mark.parametrize("app_mode", ["shiny", "quarto-shiny"])
+def test_manifest_still_deploys_modes_without_source_path(app_mode):
+    # A manifest.json is exactly the supported path for these, so its presence
+    # short-circuits the check and deploys the manifest directly.
+    result = resolve_app_type(manifest_present=True, app_mode=app_mode)
 
     assert result == AppType(deploy_type="manifest", needs_quarto=False)

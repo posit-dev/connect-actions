@@ -182,8 +182,8 @@ jobs:
       # The deploy action updates existing content, so the records have to exist
       # first. A freshly created record has app_mode "unknown", which is why this
       # test deploys via a manifest.json (the one path that takes a new record
-      # straight to deployed without an app_mode lookup). We create two records
-      # so we can test a production deploy and a draft deploy independently.
+      # straight to deployed without an app_mode lookup). Separate records keep
+      # the production, draft, Quarto, and static HTML deploys independent.
       - name: Create content records
         id: create
         env:
@@ -197,13 +197,15 @@ jobs:
           PROD_GUID=$(create connect-actions-e2e-prod)
           DRAFT_GUID=$(create connect-actions-e2e-draft)
           QUARTO_GUID=$(create connect-actions-e2e-quarto)
-          for guid in "$PROD_GUID" "$DRAFT_GUID" "$QUARTO_GUID"; do
+          STATIC_GUID=$(create connect-actions-e2e-static)
+          for guid in "$PROD_GUID" "$DRAFT_GUID" "$QUARTO_GUID" "$STATIC_GUID"; do
             [ -n "$guid" ] && [ "$guid" != "null" ] || { echo "Failed to create content record"; exit 1; }
           done
-          echo "Created prod=$PROD_GUID draft=$DRAFT_GUID quarto=$QUARTO_GUID"
+          echo "Created prod=$PROD_GUID draft=$DRAFT_GUID quarto=$QUARTO_GUID static=$STATIC_GUID"
           echo "prod_guid=$PROD_GUID" >> "$GITHUB_OUTPUT"
           echo "draft_guid=$DRAFT_GUID" >> "$GITHUB_OUTPUT"
           echo "quarto_guid=$QUARTO_GUID" >> "$GITHUB_OUTPUT"
+          echo "static_guid=$STATIC_GUID" >> "$GITHUB_OUTPUT"
 
       # Connect matches a content's Python version exactly, so everything below
       # must target a version Connect actually has -- not whatever the runner
@@ -359,7 +361,8 @@ jobs:
           name = "connect-actions-e2e-uvlock"
           version = "0.1.0"
           requires-python = ">=3.11"
-          dependencies = ["fastapi", "uvicorn"]
+          # See the opentelemetry-api note in fastapi-app/requirements.txt.
+          dependencies = ["fastapi", "uvicorn", "opentelemetry-api<1.46"]
           EOF
           uv lock --project "$APP"
 
@@ -608,6 +611,118 @@ jobs:
           # path dropped the file the render (and so this deploy) would have
           # failed, so reaching here already proves the extra file was included.
           echo "Quarto app_mode deploy verified (extra file bundled and rendered)."
+
+      # --- Static HTML deploy: bootstrap ---------------------------------------
+      # A fresh record is app_mode "unknown", and rsconnect has no
+      # `write-manifest html` to bootstrap it through the action's manifest path
+      # the way the other fixtures do. So deploy it once directly with the CLI,
+      # which sets the record's app_mode to "static" for the action legs below.
+      # Deploy from a scratch copy: rsconnect writes an rsconnect-python/
+      # deployment record next to the content, which would otherwise end up in
+      # the fixture directory.
+      - name: Bootstrap static HTML record
+        env:
+          CONNECT_SERVER: ${{ steps.connect.outputs.CONNECT_SERVER }}
+          CONNECT_API_KEY: ${{ steps.connect.outputs.CONNECT_API_KEY }}
+          GUID: ${{ steps.create.outputs.static_guid }}
+        run: |
+          set -euo pipefail
+          SITE="$RUNNER_TEMP/static-bootstrap"
+          rm -rf "$SITE"
+          cp -r tests/e2e/static-site "$SITE"
+          posit connect deploy html --app-id "$GUID" "$SITE"
+          APP_MODE=$(posit connect api "v1/content/$GUID" -q '.app_mode')
+          [ "$APP_MODE" = "static" ] || { echo "ERROR: expected app_mode static, got $APP_MODE"; exit 1; }
+          echo "Static record bootstrapped (app_mode static)."
+
+      # --- Static HTML deploy: app_mode lookup, inferred entrypoint -------------
+      # Manifest-free with explicit inputs, so the action looks up the record's
+      # app_mode ("static"), maps it to the `html` subcommand, and deploys the
+      # directory. No entrypoint is configured, so rsconnect infers index.html.
+      - name: Deploy (static HTML, app_mode lookup)
+        id: deploy-static
+        uses: ./deploy
+        with:
+          connect-server: ${{ steps.connect.outputs.CONNECT_SERVER }}
+          connect-api-key: ${{ steps.connect.outputs.CONNECT_API_KEY }}
+          content-guid: ${{ steps.create.outputs.static_guid }}
+          path: tests/e2e/static-site
+          draft: "false"
+
+      # Fetch what Connect actually serves: the root must be index.html, and the
+      # stylesheet in a subdirectory must have been bundled alongside it.
+      - name: Verify static HTML deploy
+        env:
+          CONNECT_SERVER: ${{ steps.connect.outputs.CONNECT_SERVER }}
+          CONNECT_API_KEY: ${{ steps.connect.outputs.CONNECT_API_KEY }}
+          CONTENT_URL: ${{ steps.deploy-static.outputs['content-url'] }}
+          GUID: ${{ steps.create.outputs.static_guid }}
+        run: |
+          set -euo pipefail
+          echo "content-url: $CONTENT_URL"
+          [ -n "$CONTENT_URL" ] || { echo "ERROR: empty content-url"; exit 1; }
+          case "$CONTENT_URL" in
+            */draft/*) echo "ERROR: production deploy produced a draft URL"; exit 1 ;;
+          esac
+          # Bootstrap + this deploy, so the record should have >= 2 bundles.
+          COUNT=$(posit connect api "v1/content/$GUID/bundles" -q 'length')
+          [ "$COUNT" -ge 2 ] || { echo "ERROR: expected a second bundle on the static record"; exit 1; }
+          SERVED_URL=$(posit connect api "v1/content/$GUID" -q '.content_url')
+          fetch() { curl -fsSL -H "Authorization: Key $CONNECT_API_KEY" "$SERVED_URL$1"; }
+          fetch "" | grep -q connect-actions-e2e-static-index \
+            || { echo "ERROR: root does not serve index.html"; exit 1; }
+          fetch "css/style.css" | grep -q connect-actions-e2e-static-css \
+            || { echo "ERROR: css/style.css was not bundled"; exit 1; }
+          echo "Static HTML deploy verified (index.html served, subdirectory bundled)."
+
+      # --- Static HTML deploy: entrypoint from deployment TOML ------------------
+      # Same record, now driven by an auto-detected deployment TOML whose
+      # entrypoint is about.html rather than the default index.html. That reaches
+      # `posit connect deploy html` as --entrypoint, so Connect should now serve
+      # about.html at the content root.
+      - name: Stage static site copy with deployment TOML
+        env:
+          CONNECT_SERVER: ${{ steps.connect.outputs.CONNECT_SERVER }}
+          STATIC_GUID: ${{ steps.create.outputs.static_guid }}
+        run: |
+          set -euo pipefail
+          SITE="$RUNNER_TEMP/static-toml-site"
+          rm -rf "$SITE"
+          cp -r tests/e2e/static-site "$SITE"
+          mkdir -p "$SITE/.posit/publish/deployments"
+          cat > "$SITE/.posit/publish/deployments/static.toml" <<EOF
+          type = "html"
+          server_url = "$CONNECT_SERVER"
+          id = "$STATIC_GUID"
+          [configuration]
+          entrypoint = "about.html"
+          EOF
+
+      - name: Deploy (static HTML, TOML entrypoint)
+        id: deploy-static-toml
+        uses: ./deploy
+        with:
+          connect-api-key: ${{ steps.connect.outputs.CONNECT_API_KEY }}
+          path: ${{ runner.temp }}/static-toml-site
+          draft: "false"
+
+      - name: Verify static HTML TOML deploy
+        env:
+          CONNECT_SERVER: ${{ steps.connect.outputs.CONNECT_SERVER }}
+          CONNECT_API_KEY: ${{ steps.connect.outputs.CONNECT_API_KEY }}
+          CONTENT_URL: ${{ steps.deploy-static-toml.outputs['content-url'] }}
+          GUID: ${{ steps.create.outputs.static_guid }}
+        run: |
+          set -euo pipefail
+          echo "content-url: $CONTENT_URL"
+          [ -n "$CONTENT_URL" ] || { echo "ERROR: empty content-url"; exit 1; }
+          COUNT=$(posit connect api "v1/content/$GUID/bundles" -q 'length')
+          [ "$COUNT" -ge 3 ] || { echo "ERROR: expected a third bundle on the static record"; exit 1; }
+          SERVED_URL=$(posit connect api "v1/content/$GUID" -q '.content_url')
+          curl -fsSL -H "Authorization: Key $CONNECT_API_KEY" "$SERVED_URL" \
+            | grep -q connect-actions-e2e-static-about \
+            || { echo "ERROR: root does not serve the TOML entrypoint about.html"; exit 1; }
+          echo "Static HTML TOML deploy verified (about.html served as entrypoint)."
 
       # --- Draft deploy (draft: true) -------------------------------------------
       # Draft previews require Connect >= 2025.07.0 (older servers fail fast), so
