@@ -1,2 +1,5 @@
 fastapi
 uvicorn
+# opentelemetry-api 1.46.0 changed get_logger()'s signature, which breaks
+# FastAPI's built-in telemetry: every request 500s. Drop once FastAPI adapts.
+opentelemetry-api<1.46
