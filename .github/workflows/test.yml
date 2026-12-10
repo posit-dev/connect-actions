@@ -75,7 +75,7 @@ jobs:
   e2e-deploy:
     name: e2e (Connect ${{ matrix.connect-version }})
     needs: quarto-manifest
-    # Fork PRs can't read secrets.CONNECT_LICENSE, so Connect can't start.
+    # Fork PRs can't read secrets.CONNECT_LICENSE_TESTING, so Connect can't start.
     # Skip on fork PRs rather than failing; same-repo PRs and pushes still run.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
@@ -177,7 +177,7 @@ jobs:
         with:
           version: ${{ matrix.connect-version }}
           port: ${{ matrix.port }}
-          license: ${{ secrets.CONNECT_LICENSE }}
+          license: ${{ secrets.CONNECT_LICENSE_TESTING }}
 
       # The deploy action updates existing content, so the records have to exist
       # first. A freshly created record has app_mode "unknown", which is why this
