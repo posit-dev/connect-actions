@@ -77,9 +77,9 @@ The workflow's own steps talk to Connect through `posit connect api`, which read
 
 ### Prerequisite
 
-The workflow needs a Posit Connect license file stored as the `CONNECT_LICENSE`
-secret (the file contents, following the `with-connect` convention). Without it the
-Connect container will not start.
+The workflow needs a Posit Connect license file stored as the
+`CONNECT_LICENSE_TESTING` secret (the file contents, following the `with-connect`
+convention). Without it the Connect container will not start.
 
 The suite runs against a matrix of Connect versions (`fail-fast: false`) to catch
 version-specific regressions and enforce the supported range:
